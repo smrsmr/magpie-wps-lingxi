@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 // WPS 灵犀独立测试与验证工具
 // 支持：测试登录凭证有效性、查询灵犀额度、执行每日签到、测试模型对话
+//
+// 用法：
+//   node test_lingxi.mjs <wps_sid>          # 自动选择传输模式
+//   node test_lingxi.mjs <wps_sid> --web    # 强制走网页助手（不拉起本地 app-server）
+//   LINGXI_TRANSPORT=web node test_lingxi.mjs <wps_sid>
 
 import { WPSLingxiAuthPlugin } from "./index.mjs"
 
-const sid = process.env.WPS_SID || process.argv[2]
+const args = process.argv.slice(2)
+const forceWeb = args.includes("--web")
+if (forceWeb) process.env.LINGXI_TRANSPORT = "web"
+
+const sid = process.env.WPS_SID || args.find((a) => !a.startsWith("--"))
 
 if (!sid) {
   console.log(`
 使用方法:
-  node test_lingxi.mjs <wps_sid>
+  node test_lingxi.mjs <wps_sid> [--web]
 或者:
   WPS_SID="你的wps_sid" node test_lingxi.mjs
 
@@ -28,6 +37,8 @@ const fakeGetAuth = async () => ({
 })
 
 async function run() {
+  console.log(`=== 传输模式: ${process.env.LINGXI_TRANSPORT || "auto"} ===\n`)
+
   console.log("=== 1. 查询可用模型 ===")
   const models = await plugin.provider.models(plugin.provider, { auth: await fakeGetAuth() })
   const list = Object.values(models)
@@ -59,10 +70,11 @@ async function run() {
     })
     console.log("HTTP 状态码:", res.status)
     const json = await res.json()
-    console.log("模型回复:", JSON.stringify(json, null, 2))
+    console.log("模型回复:", JSON.stringify(json, null, 2).slice(0, 2000))
   } catch (e) {
     console.log("对话测试异常:", e.message)
   }
 }
 
-run()
+await run()
+process.exit(0)

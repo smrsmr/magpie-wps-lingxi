@@ -5,12 +5,17 @@
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",
+  "scripts": {
+    "test": "node --test upstream.test.mjs review.test.mjs"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/KevinFX-code/magpie-wps-lingxi.git"
   },
   "files": [
     "index.mjs",
+    "lingxi-agent.mjs",
+    "lingxi-upstream.mjs",
     "README.md",
     "LICENSE",
     "icon.png"
