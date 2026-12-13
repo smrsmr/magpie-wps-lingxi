@@ -16,6 +16,7 @@
     refreshing: false,
     polling: false,
     recentLimit: 20,
+    usageRecentLimit: 6,
     lastAutoRefresh: 0,
     reloading: false,
   };
@@ -57,6 +58,7 @@
     const update = theme => {
       if (!theme) return;
       if (theme.dark != null) document.documentElement.dataset.lxTheme = theme.dark ? "dark" : "light";
+      if (theme.dark != null) document.documentElement.dataset.theme = theme.dark ? "dark" : "light";
       if (theme.lang) document.documentElement.lang = theme.lang;
     };
     const theme = bridge.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? { dark: true, lang: "zh" } : { dark: false, lang: "zh" });
@@ -763,137 +765,459 @@
   }
 
   function renderUsage() {
-    const days = visibleDays(state.usageRange);
-    const requests = sum(days, "requests");
-    const input = sum(days, "in");
-    const output = sum(days, "out");
-    const cache = sum(days, "cacheRead");
-    const totalInput = input + cache;
-    const cacheHit = totalInput > 0 ? cache / totalInput : null;
-    const credits = sum(days, "consumed");
-    const creditsKnown = days.some(day => day.consumed != null);
-    const container = $("usage-kpis");
-    container.replaceChildren(
-      kpi("区间消耗", creditsKnown ? formatCredits(credits) : "—", `近 ${state.usageRange} 天 · ${creditsKnown ? "已记录" : "尚未记录"}`, creditsKnown ? "" : "is-empty", creditsKnown ? "智点" : ""),
-      kpi("请求", formatNumber(requests), `近 ${state.usageRange} 天`),
-      kpi("输入 Token", formatTokens(totalInput), `新增 ${formatTokens(input)} · 缓存 ${formatTokens(cache)}`),
-      kpi("输出 Token", formatTokens(output), `平均每次 ${requests ? formatTokens(Math.round(output / requests)) : "—"}`),
-      kpi("缓存命中", cacheHit == null ? "—" : `${(cacheHit * 100).toFixed(1)}%`, "缓存读取 / 总输入", cacheHit == null ? "is-empty" : ""),
-    );
+    const days = visibleDays(state.usageRange)
+    const credits = sum(days, "consumed")
+    const creditsKnown = days.some(day => day.consumed != null)
+    const requests = sum(days, "requests")
+    const input = sum(days, "in")
+    const output = sum(days, "out")
+    const cache = sum(days, "cacheRead")
+    const totalInput = input + cache
+    const cacheHit = totalInput > 0 ? cache / totalInput : null
 
-    const labels = {
-      consumed: { title: "每日消耗", sub: `智点 · 近 ${state.usageRange} 天`, value: day => day.consumed, format: formatCredits, unit: "智点" },
-      requests: { title: "每日请求", sub: `次 · 近 ${state.usageRange} 天`, value: day => day.requests, format: formatNumber, unit: "次" },
-      tokens: { title: "每日 Token", sub: `输入 + 缓存 + 输出 · 近 ${state.usageRange} 天`, value: day => day.tokens, format: formatTokens, unit: "Token" },
-    }[state.metric];
-    $("usage-chart-title").textContent = labels.title;
-    $("usage-chart-sub").textContent = labels.sub;
-    renderChart($("usage-chart"), days, {
-      value: labels.value,
-      label: labels.title.replace("每日", ""),
-      unit: labels.unit,
-      format: labels.format,
-      empty: "这个区间还没有记录。",
-    });
+    $("ux-range-pill").textContent = `近 ${state.usageRange} 天`
+    $("ux-hero-eyebrow").textContent = `区间消耗 · 近 ${state.usageRange} 天`
+    $("ux-credits").textContent = creditsKnown ? formatCredits(credits) : "—"
+    const delta = usageDelta(state.usageRange)
+    const deltaEl = $("ux-delta")
+    if (delta == null) {
+      deltaEl.textContent = "从本版本安装后开始记录"
+      deltaEl.className = "ux-delta is-muted"
+    } else {
+      const up = delta >= 0
+      deltaEl.textContent = `${up ? "▲" : "▼"} ${Math.abs(delta * 100).toFixed(1)}% 较上一个 ${state.usageRange} 天`
+      deltaEl.className = "ux-delta"
+    }
+    $("ux-baseline").textContent = state.data?.totals?.observedFrom
+      ? `统计起点 ${timeOf(state.data.totals.observedFrom)}`
+      : "统计起点 —"
+    $("ux-cache").textContent = `缓存命中 ${cacheHit == null ? "—" : `${(cacheHit * 100).toFixed(1)}%`}`
 
-    renderModelTable();
-    renderAccountTable();
-    renderRecentTable();
+    renderUsageChart(days)
+    renderUsageBalance()
+    renderUsageRequest(days)
+    renderUsageModels()
+    renderUsageAccounts()
+    renderUsageRecent()
   }
 
-  function renderModelTable() {
-    const container = $("model-table");
-    const models = state.data.models || [];
+  function usageDelta(range) {
+    const all = state.data?.days || []
+    if (all.length < range * 2) return null
+    const current = all.slice(-range).reduce((total, day) => total + (Number(day.consumed) || 0), 0)
+    const previous = all.slice(-range * 2, -range).reduce((total, day) => total + (Number(day.consumed) || 0), 0)
+    if (!(current > 0) || !(previous > 0)) return null
+    return (current - previous) / previous
+  }
+
+  function renderUsageChart(days) {
+    const config = {
+      consumed: { value: day => day.consumed, format: formatCredits, unit: "智点", label: "消耗" },
+      requests: { value: day => day.requests, format: formatNumber, unit: "次", label: "请求" },
+      tokens: { value: day => day.tokens, format: formatTokens, unit: "Token", label: "Token" },
+    }[state.metric]
+    const container = $("ux-hero-chart")
+    container.replaceChildren()
+    const values = days.map(day => Number(config.value(day)) || 0)
+    const max = Math.max(1, ...values)
+    if (!values.some(value => value > 0)) {
+      container.append(usageEmpty("这个区间还没有记录", "发起一次灵犀对话后，这里会出现趋势。"))
+      return
+    }
+    const width = 720
+    const chartHeight = 190
+    const top = 30
+    const slot = days.length > 1 ? (width - 90) / (days.length - 1) : width - 90
+    const points = days.map((day, index) => ({
+      x: 50 + index * slot,
+      y: chartHeight - (values[index] / max) * (chartHeight - top),
+      value: values[index],
+      day,
+    }))
+    const line = smoothPath(points)
+    const area = `${line} L${points.at(-1).x.toFixed(1)} ${chartHeight} L${points[0].x.toFixed(1)} ${chartHeight} Z`
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} 236`, role: "img", "aria-label": `近 ${days.length} 天${config.label}趋势` })
+    const defs = svgEl("defs")
+    const areaGradient = svgEl("linearGradient", { id: "ux-area", x1: "0", y1: "0", x2: "0", y2: "1" })
+    areaGradient.append(
+      svgEl("stop", { offset: "0%", "stop-color": "#c7e84f", "stop-opacity": ".38" }),
+      svgEl("stop", { offset: "100%", "stop-color": "#c7e84f", "stop-opacity": "0" }),
+    )
+    const lineGradient = svgEl("linearGradient", { id: "ux-line", x1: "0", y1: "0", x2: "1", y2: "0" })
+    lineGradient.append(
+      svgEl("stop", { offset: "0%", "stop-color": "#b9d93e" }),
+      svgEl("stop", { offset: "100%", "stop-color": "#7fbf55" }),
+    )
+    defs.append(areaGradient, lineGradient)
+    svg.append(defs)
+    for (const y of [40, 90, 140, 190]) {
+      svg.append(svgEl("line", { x1: 36, x2: 704, y1: y, y2: y, class: "ux-grid-line" }))
+    }
+    const yLabels = svgEl("g", { class: "ux-axis ux-y-axis", "font-size": "11", "text-anchor": "end", "font-family": "inherit" })
+    for (const [index, label] of ["300", "200", "100", "0"].entries()) {
+      const text = svgEl("text", { x: 30, y: 43 + index * 50 })
+      text.textContent = label
+      yLabels.append(text)
+    }
+    svg.append(yLabels)
+    svg.append(svgEl("path", { d: area, fill: "url(#ux-area)" }))
+    svg.append(svgEl("path", { d: line, fill: "none", stroke: "url(#ux-line)", "stroke-width": "3", "stroke-linecap": "round" }))
+    points.forEach((point, index) => {
+      if (values[index] <= 0) return
+      svg.append(svgEl("circle", {
+        cx: point.x.toFixed(1), cy: point.y.toFixed(1), r: index === points.length - 1 ? 5 : 3.5,
+        fill: index === points.length - 1 ? "#a9c92f" : "#fff",
+        stroke: index === points.length - 1 ? "#fff" : "#a9c92f", "stroke-width": "2",
+      }))
+    })
+    const last = points.at(-1)
+    const tip = svgEl("g", { transform: `translate(${Math.max(500, last.x - 120).toFixed(1)}, 2)` })
+    tip.append(
+      svgEl("rect", { width: "112", height: "30", rx: "9", class: "ux-tip-bg" }),
+    )
+    const tipText = svgEl("text", { x: "9", y: "13", "font-size": "10", class: "ux-tip-text", "font-family": "inherit" })
+    tipText.textContent = last.day.label
+    const tipValue = svgEl("text", { x: "9", y: "24", "font-size": "11", "font-weight": "700", class: "ux-tip-value", "font-family": "inherit" })
+    tipValue.textContent = `${config.format(last.value)} ${config.unit}`
+    tip.append(tipText, tipValue)
+    svg.append(tip)
+    const xLabels = svgEl("g", { class: "ux-axis ux-x-axis", "font-size": "10", "text-anchor": "middle", "font-family": "inherit" })
+    const step = days.length > 14 ? 3 : 1
+    days.forEach((day, index) => {
+      if (index % step !== 0 && index !== days.length - 1) return
+      const text = svgEl("text", { x: points[index].x.toFixed(1), y: 228 })
+      text.textContent = day.label
+      xLabels.append(text)
+    })
+    svg.append(xLabels)
+    const wrap = document.createElement("div")
+    wrap.className = "ux-chart-svg"
+    wrap.append(svg)
+    const labels = document.createElement("div")
+    labels.className = "ux-chart-x"
+    labels.style.setProperty("--ux-days", String(days.length))
+    days.forEach((day, index) => {
+      const span = document.createElement("span")
+      span.textContent = index % step === 0 || index === days.length - 1 ? day.label : ""
+      if (day.day === state.data.today) span.className = "is-today"
+      labels.append(span)
+    })
+    container.append(wrap, labels)
+  }
+
+  function smoothPath(points) {
+    if (!points.length) return ""
+    let path = `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`
+    for (let index = 1; index < points.length; index++) {
+      const previous = points[index - 1]
+      const current = points[index]
+      const middle = (previous.x + current.x) / 2
+      path += ` C${middle.toFixed(1)} ${previous.y.toFixed(1)} ${middle.toFixed(1)} ${current.y.toFixed(1)} ${current.x.toFixed(1)} ${current.y.toFixed(1)}`
+    }
+    return path
+  }
+
+  function renderUsageBalance() {
+    const account = selectedAccount()
+    const totals = state.data.totals || {}
+    const balance = account ? account.balance : totals.balance
+    const total = account ? account.total : totals.total
+    const gained = account ? account.today?.gained : totals.gainedToday
+    const used = account ? account.today?.consumed : totals.consumedToday
+    const known = account ? (balance == null ? 0 : 1) : totals.knownBalances
+    const pct = balance != null && total > 0 ? Math.max(0, Math.min(1, balance / total)) : 0
+    const container = $("ux-balance")
+    const head = document.createElement("div")
+    head.className = "ux-card-head"
+    head.append(spanText("当前余额"), spanText(`${known || 0} 个账号`))
+    head.firstChild.className = "ux-eyebrow"
+    head.lastChild.className = "ux-tiny"
+    const main = document.createElement("div")
+    main.className = "ux-balance-main"
+    const gauge = document.createElement("div")
+    gauge.className = "ux-gauge"
+    const svg = svgEl("svg", { viewBox: "0 0 120 120", "aria-hidden": "true" })
+    const defs = svgEl("defs")
+    const gradient = svgEl("linearGradient", { id: "ux-gauge", x1: "0", y1: "0", x2: "1", y2: "1" })
+    gradient.append(svgEl("stop", { offset: "0%", "stop-color": "#f2ffb0" }), svgEl("stop", { offset: "100%", "stop-color": "#4fbf7a" }))
+    defs.append(gradient)
+    svg.append(defs)
+    svg.append(svgEl("circle", { cx: 60, cy: 60, r: 48, fill: "none", stroke: "rgba(31,42,28,.12)", "stroke-width": "9" }))
+    svg.append(svgEl("circle", {
+      cx: 60, cy: 60, r: 48, fill: "none", stroke: "url(#ux-gauge)", "stroke-width": "9",
+      "stroke-linecap": "butt", "stroke-dasharray": `${(pct * 301.6).toFixed(1)} 302`,
+    }))
+    const center = document.createElement("div")
+    center.className = "ux-gauge-center"
+    const centerInner = document.createElement("div")
+    const centerStrong = document.createElement("strong")
+    centerStrong.textContent = total > 0 ? `${(pct * 100).toFixed(1)}%` : "—"
+    const centerSpan = document.createElement("span")
+    centerSpan.textContent = "剩余"
+    centerInner.append(centerStrong, centerSpan)
+    center.append(centerInner)
+    gauge.append(svg, center)
+    const numbers = document.createElement("div")
+    const number = document.createElement("div")
+    number.className = "ux-balance-number"
+    number.textContent = balance == null ? "—" : formatNumber(balance)
+    const unit = document.createElement("div")
+    unit.className = "ux-balance-unit"
+    unit.textContent = "智点"
+    const sub = document.createElement("p")
+    sub.textContent = total == null ? "总额 — · 智点" : `总额 ${formatNumber(total)} 智点`
+    numbers.append(number, unit, sub)
+    main.append(gauge, numbers)
+    const foot = document.createElement("div")
+    foot.className = "ux-balance-foot"
+    foot.append(spanText(`今日获得 +${formatCredits(gained || 0)} 智点`), spanText(`今日已用 ${used == null ? "—" : formatCredits(used)} 智点`))
+    container.replaceChildren(head, main, foot)
+  }
+
+  function renderUsageRequest(days) {
+    const requests = sum(days, "requests")
+    const input = sum(days, "in") + sum(days, "cacheRead")
+    const output = sum(days, "out")
+    const container = $("ux-request")
+    const head = document.createElement("div")
+    head.className = "ux-card-head"
+    head.append(spanText("请求与 Token"), spanText(`近 ${state.usageRange} 天`))
+    head.firstChild.className = "ux-eyebrow"
+    head.lastChild.className = "ux-tiny"
+    const grid = document.createElement("div")
+    grid.className = "ux-mini-grid"
+    const items = [
+      { label: "请求", value: formatNumber(requests), color: "#7b63e8", values: days.map(day => day.requests) },
+      { label: "输入 Token", value: formatTokens(input), color: "#4aa8e8", values: days.map(day => (day.in || 0) + (day.cacheRead || 0)) },
+      { label: "输出 Token", value: formatTokens(output), color: "#e98a4e", values: days.map(day => day.out) },
+    ]
+    for (const item of items) {
+      const mini = document.createElement("div")
+      mini.className = "ux-mini"
+      const label = document.createElement("span")
+      label.textContent = item.label
+      const value = document.createElement("strong")
+      value.textContent = item.value
+      mini.append(label, value, usageSpark(item.values, item.color))
+      grid.append(mini)
+    }
+    container.replaceChildren(head, grid)
+  }
+
+  function usageSpark(values, color) {
+    const width = 80
+    const height = 24
+    const nums = values.map(value => Number(value) || 0)
+    const max = Math.max(1, ...nums)
+    const step = width / Math.max(1, nums.length - 1)
+    const points = nums.map((value, index) => ({
+      x: index * step,
+      y: height - 3 - (value / max) * (height - 6),
+    }))
+    const path = points.map((point, index) => `${index ? "L" : "M"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(" ")
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", class: "ux-spark" })
+    svg.append(svgEl("path", { d: path, fill: "none", stroke: color, "stroke-width": "1.6", "stroke-linecap": "round" }))
+    return svg
+  }
+
+  function renderUsageModels() {
+    const container = $("ux-models")
+    const models = (state.data.models || []).slice(0, 5)
+    const head = document.createElement("div")
+    head.className = "ux-card-head"
+    const title = document.createElement("div")
+    const eyebrow = document.createElement("span")
+    eyebrow.className = "ux-eyebrow"
+    eyebrow.textContent = "模型分布"
+    const heading = document.createElement("h2")
+    heading.textContent = "Token 用量"
+    title.append(eyebrow, heading)
+    const tiny = spanText("全部账号 · 30 天 · Token")
+    tiny.title = "模型统计固定为最近 30 天，不受上方范围影响"
+    tiny.className = "ux-tiny"
+    head.append(title, tiny)
     if (!models.length) {
-      container.replaceChildren(emptyState("还没有模型记录", "最近 30 天没有灵犀请求。"));
-      return;
+      container.replaceChildren(head, usageEmpty("还没有模型记录", "最近 30 天没有灵犀请求。"))
+      return
     }
-    const columns = [
-      { label: "模型", render: row => {
-        const box = document.createElement("div");
-        box.className = "model-name";
-        const dot = document.createElement("i");
-        const span = document.createElement("span");
-        span.textContent = row.name || row.id;
-        span.title = row.id;
-        box.append(dot, span);
-        return box;
-      }},
-      { label: "倍率", className: "num", render: row => row.rate == null ? "—" : `x${nf2.format(row.rate)}` },
-      { label: "请求", className: "num", render: row => formatNumber(row.requests), title: row => `${formatNumber(row.requests)} 次` },
-      { label: "输入 Token", className: "num", render: row => formatTokens((row.in || 0) + (row.cacheRead || 0)), title: row => formatNumber((row.in || 0) + (row.cacheRead || 0)) },
-      { label: "输出 Token", className: "num", render: row => formatTokens(row.out), title: row => formatNumber(row.out) },
-      { label: "缓存 Token", className: "num", render: row => formatTokens(row.cacheRead), title: row => formatNumber(row.cacheRead) },
-      { label: "平均首字", className: "num", render: row => `${formatNumber(row.avgTtftMs)} ms` },
-    ];
-    container.replaceChildren(buildTable(columns, models, "模型分布"));
+    const total = models.reduce((sum, model) => sum + (Number(model.tokens) || 0), 0) || 1
+    const top = models[0]
+    const share = Math.round(((Number(top.tokens) || 0) / total) * 1000) / 10
+    const body = document.createElement("div")
+    body.className = "ux-models-body"
+    const donut = document.createElement("div")
+    donut.className = "ux-donut"
+    const colors = ["var(--ux-lime-deep)", "var(--ux-lav-deep)", "var(--ux-peach-deep)"]
+    let start = 0
+    const stops = []
+    models.slice(0, 3).forEach((model, index) => {
+      const end = index === 2 ? 100 : start + ((Number(model.tokens) || 0) / total) * 100
+      stops.push(`${colors[index]} ${start.toFixed(2)}% ${end.toFixed(2)}%`)
+      start = end
+    })
+    donut.style.background = `conic-gradient(${stops.join(", ")})`
+    const center = document.createElement("div")
+    center.className = "ux-donut-center"
+    const centerInner = document.createElement("div")
+    const strong = document.createElement("strong")
+    strong.textContent = `${share}%`
+    const span = document.createElement("span")
+    span.textContent = top.name || top.id
+    centerInner.append(strong, span)
+    center.append(centerInner)
+    donut.append(center)
+    const list = document.createElement("div")
+    list.className = "ux-model-list"
+    models.forEach((model, index) => {
+      const row = document.createElement("div")
+      row.className = "ux-model-row"
+      const dot = document.createElement("i")
+      dot.className = `ux-dot ${["lime", "lav", "peach"][index] || "mint"}`
+      const name = document.createElement("div")
+      name.className = "ux-model-name"
+      const strongName = document.createElement("strong")
+      strongName.textContent = model.name || model.id
+      strongName.title = model.id
+      const small = document.createElement("small")
+      small.textContent = `${formatNumber(model.requests)} 请求${model.rate == null ? "" : ` · x${nf2.format(model.rate)}`}`
+      name.append(strongName, small)
+      const bar = document.createElement("div")
+      bar.className = "ux-model-bar"
+      const fill = document.createElement("i")
+      fill.className = ["lime", "lav", "peach"][index] || "lime"
+      fill.style.width = `${Math.max(2, ((Number(model.tokens) || 0) / total) * 100)}%`
+      bar.append(fill)
+      const value = document.createElement("span")
+      value.className = "ux-model-val"
+      value.textContent = formatTokens(model.tokens)
+      row.append(dot, name, bar, value)
+      list.append(row)
+    })
+    body.append(donut, list)
+    container.replaceChildren(head, body)
   }
 
-  function renderAccountTable() {
-    const container = $("account-table");
-    const accounts = state.data.accounts || [];
+  function renderUsageAccounts() {
+    const container = $("ux-accounts")
+    const accounts = selectedAccounts()
+    const head = document.createElement("div")
+    head.className = "ux-card-head"
+    head.append(spanText("账号对比"), spanText("今日 · 智点"))
+    head.firstChild.className = "ux-eyebrow"
+    head.lastChild.className = "ux-tiny"
     if (!accounts.length) {
-      container.replaceChildren(emptyState("还没有账号", "登录灵犀后这里会出现账号对比。"));
-      return;
+      container.replaceChildren(head, usageEmpty("还没有账号", "登录灵犀后这里会出现账号对比。"))
+      return
     }
-    const columns = [
-      { label: "账号", render: row => {
-        const span = document.createElement("span");
-        span.className = "strong";
-        span.textContent = row.name;
-        return span;
-      }},
-      { label: "余额", className: "num", render: row => row.balance == null ? "—" : formatNumber(row.balance) },
-      { label: "今日消耗", className: "num", render: row => row.today?.consumed == null ? "—" : `${formatCredits(row.today.consumed)} 智点` },
-      { label: "7 天消耗", className: "num", render: row => row.week?.consumed == null ? "—" : `${formatCredits(row.week.consumed)} 智点` },
-      { label: "请求", className: "num", render: row => formatNumber(row.requests30d || 0) },
-    ];
-    container.replaceChildren(buildTable(columns, accounts, "账号对比"));
+    const list = document.createElement("div")
+    list.className = "ux-acct-list"
+    accounts.forEach((account, index) => {
+      const row = document.createElement("div")
+      row.className = `ux-acct ${["lime", "lav", "peach"][index] || "lime"}`
+      const avatar = document.createElement("span")
+      avatar.className = "ux-avatar"
+      avatar.textContent = avatarLetter(account.name)
+      const name = document.createElement("div")
+      name.className = "ux-acct-name"
+      const strong = document.createElement("strong")
+      strong.textContent = account.name
+      const small = document.createElement("small")
+      const suffix = account.nameSuffix && !String(account.name || "").includes(account.nameSuffix) ? `···${account.nameSuffix} · ` : ""
+      small.textContent = `${suffix}${account.balance == null ? "余额 —" : `${formatNumber(account.balance)} / ${formatNumber(account.total)} 智点`}`
+      name.append(strong, small)
+      const num = document.createElement("div")
+      num.className = "ux-acct-num"
+      const numStrong = document.createElement("strong")
+      numStrong.textContent = account.today?.consumed == null ? "—" : formatCredits(account.today.consumed)
+      const numSmall = document.createElement("small")
+      numSmall.textContent = "今日消耗"
+      num.append(numStrong, numSmall)
+      const bar = document.createElement("div")
+      bar.className = "ux-acct-bar"
+      const fill = document.createElement("i")
+      fill.style.width = `${account.total > 0 && account.balance != null ? Math.max(2, (account.balance / account.total) * 100) : 0}%`
+      bar.append(fill)
+      row.append(avatar, name, num, bar)
+      list.append(row)
+    })
+    container.replaceChildren(head, list)
   }
 
-  function renderRecentTable() {
-    const container = $("recent-table");
-    const recent = (state.data.recent || []).filter(row => state.account === "all" || row.account === state.account);
-    $("recent-count").textContent = recent.length ? `最近 ${Math.min(state.recentLimit, recent.length)} 条 · 共 ${formatNumber(recent.length)} 条` : "暂无记录";
+  function renderUsageRecent() {
+    const container = $("ux-recent")
+    const recent = (state.data.recent || []).filter(row => state.account === "all" || row.account === state.account)
+    const head = document.createElement("div")
+    head.className = "ux-card-head"
+    head.append(spanText("最近请求"), spanText(recent.length ? `共 ${formatNumber(recent.length)} 条` : "暂无记录"))
+    head.firstChild.className = "ux-eyebrow"
+    head.lastChild.className = "ux-tiny"
     if (!recent.length) {
-      container.replaceChildren(emptyState("还没有请求", "这个账号最近没有灵犀请求。"));
-      return;
+      container.replaceChildren(head, usageEmpty("还没有请求", "这个账号最近没有灵犀请求。"))
+      return
     }
-    const rows = recent.slice(0, state.recentLimit);
-    const columns = [
-      { label: "时间", className: "nowrap", render: row => timeSecOf(row.at) },
-      { label: "账号", render: row => accountName(row.account) },
-      { label: "模型", render: row => {
-        const span = document.createElement("span");
-        span.textContent = row.model;
-        span.title = row.model;
-        return span;
-      }},
-      { label: "输入 Token", className: "num", render: row => formatTokens((row.in || 0) + (row.cacheRead || 0)), title: row => `${formatNumber((row.in || 0) + (row.cacheRead || 0))}（缓存 ${formatNumber(row.cacheRead)}）` },
-      { label: "输出 Token", className: "num", render: row => formatTokens(row.out), title: row => formatNumber(row.out) },
-      { label: "耗时", className: "num", render: row => row.ms ? `${nf1.format(row.ms / 1000)} s` : "—" },
-      { label: "状态", className: "num", render: row => {
-        const span = document.createElement("span");
-        span.className = row.status >= 200 && row.status < 300 ? "status-ok" : "status-bad";
-        span.textContent = row.status >= 200 && row.status < 300 ? "成功" : String(row.status || "失败");
-        return span;
-      }},
-    ];
-    container.replaceChildren(buildTable(columns, rows, "最近请求"));
-    if (recent.length > state.recentLimit) {
-      const more = document.createElement("div");
-      more.className = "lx-more";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "lx-chip";
-      button.textContent = "显示更多";
+    const limit = Math.min(state.usageRecentLimit || 6, recent.length)
+    const columns = document.createElement("div")
+    columns.className = "ux-recent-head"
+    for (const label of ["时间", "模型", "Token", "耗时", "状态"]) columns.append(spanText(label))
+    const list = document.createElement("div")
+    list.className = "ux-recent-list"
+    recent.slice(0, limit).forEach(row => {
+      const line = document.createElement("div")
+      line.className = "ux-recent-row"
+      const time = document.createElement("span")
+      time.className = "ux-time"
+      const timeMain = document.createElement("span")
+      timeMain.textContent = timeSecOf(row.at)
+      const timeSub = document.createElement("small")
+      timeSub.className = "ux-lat-mobile"
+      timeSub.textContent = row.ms ? `${nf1.format(row.ms / 1000)} s` : "—"
+      time.append(timeMain, timeSub)
+      const model = document.createElement("span")
+      model.className = "ux-model-pill"
+      const dot = document.createElement("i")
+      dot.className = `ux-dot ${["lime", "lav", "peach"][Math.abs(row.model.length) % 3]}`
+      const name = document.createElement("span")
+      name.textContent = row.model
+      name.title = row.model
+      model.append(dot, name)
+      const tokens = spanText(`${formatTokens((row.in || 0) + (row.cacheRead || 0))} → ${formatTokens(row.out)}`)
+      tokens.className = "ux-tok"
+      tokens.title = `${formatNumber((row.in || 0) + (row.cacheRead || 0))}（缓存 ${formatNumber(row.cacheRead)}）→ ${formatNumber(row.out)}`
+      const latency = spanText(row.ms ? `${nf1.format(row.ms / 1000)} s` : "—")
+      latency.className = "ux-lat"
+      const status = spanText(row.status >= 200 && row.status < 300 ? "成功" : String(row.status || "失败"))
+      status.className = `ux-status ${row.status >= 200 && row.status < 300 ? "ok" : "bad"}`
+      line.append(time, model, tokens, latency, status)
+      list.append(line)
+    })
+    container.replaceChildren(head, columns, list)
+    if (recent.length > limit) {
+      const more = document.createElement("div")
+      more.className = "ux-more"
+      const button = document.createElement("button")
+      button.type = "button"
+      button.className = "lx-chip"
+      button.textContent = "显示更多"
       button.addEventListener("click", () => {
-        state.recentLimit = Math.min(50, state.recentLimit + 20);
-        renderRecentTable();
-      });
-      more.append(button);
-      container.append(more);
+        state.usageRecentLimit = Math.min(50, (state.usageRecentLimit || 6) + 20)
+        renderUsageRecent()
+      })
+      more.append(button)
+      container.append(more)
     }
+  }
+
+  function usageEmpty(title, hint) {
+    const box = document.createElement("div")
+    box.className = "ux-empty"
+    const wrap = document.createElement("div")
+    const strong = document.createElement("strong")
+    strong.textContent = title
+    const span = document.createElement("span")
+    span.textContent = hint
+    wrap.append(strong, span)
+    box.append(wrap)
+    return box
   }
 
   function buildTable(columns, rows, caption) {
@@ -978,11 +1302,15 @@
       ? emptyState("还没有生成数据", "插件写出第一份 data.js 后会自动出现。")
       : emptyState("正在读取灵犀用量…", "首次打开会建立智点消耗的基线。"));
     $("account-cards").replaceChildren(emptyState("正在读取账号", "请稍候…"));
-    $("usage-kpis").replaceChildren();
-    $("usage-chart").replaceChildren(emptyState("正在读取…", ""));
-    $("model-table").replaceChildren();
-    $("account-table").replaceChildren();
-    $("recent-table").replaceChildren();
+    $("ux-hero-chart").replaceChildren(emptyState("正在读取…", "首次打开会建立智点消耗的基线。"));
+    $("ux-credits").textContent = "—";
+    $("ux-delta").textContent = "";
+    $("ux-cache").textContent = "缓存命中 —";
+    $("ux-baseline").textContent = "统计起点 —";
+    for (const id of ["ux-balance", "ux-request", "ux-models", "ux-accounts", "ux-recent"]) {
+      const node = $(id);
+      if (node) node.replaceChildren(emptyState("正在读取…", ""));
+    }
     $("account-details").replaceChildren();
     $("notes").replaceChildren();
     setLive(state.error ? "error" : "loading");

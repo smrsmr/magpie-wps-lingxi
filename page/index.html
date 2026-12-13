@@ -23,6 +23,11 @@
           <p>WPS 灵犀 · 智点消耗与请求统计</p>
         </div>
       </div>
+      <nav class="lx-tabs" role="tablist" aria-label="用量视图">
+        <button type="button" role="tab" id="tab-board" aria-controls="panel-board" aria-selected="true" tabindex="0" data-tab="board">看板</button>
+        <button type="button" role="tab" id="tab-usage" aria-controls="panel-usage" aria-selected="false" tabindex="-1" data-tab="usage">用量</button>
+        <button type="button" role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="false" tabindex="-1" data-tab="accounts">账号</button>
+      </nav>
       <div class="lx-header-actions">
         <span class="lx-live" id="live" data-tone="loading"><i aria-hidden="true"></i><span id="live-text">读取中…</span></span>
         <button type="button" class="lx-refresh" id="refresh">
@@ -32,11 +37,6 @@
       </div>
     </header>
 
-    <nav class="lx-tabs" role="tablist" aria-label="用量视图">
-      <button type="button" role="tab" id="tab-board" aria-controls="panel-board" aria-selected="true" tabindex="0" data-tab="board">看板</button>
-      <button type="button" role="tab" id="tab-usage" aria-controls="panel-usage" aria-selected="false" tabindex="-1" data-tab="usage">用量</button>
-      <button type="button" role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="false" tabindex="-1" data-tab="accounts">账号</button>
-    </nav>
 
     <p class="lx-notice" id="notice" role="status" hidden></p>
 
@@ -76,60 +76,53 @@
       </section>
 
       <section id="panel-usage" role="tabpanel" aria-labelledby="tab-usage" hidden>
-        <div class="lx-toolbar">
-          <div class="lx-chips" id="usage-account-chips" role="group" aria-label="账号筛选"></div>
-          <div class="lx-toolbar-right">
-            <div class="lx-segs" id="usage-range" role="group" aria-label="时间范围">
-              <button type="button" data-range="7" aria-pressed="true">7 天</button>
-              <button type="button" data-range="30" aria-pressed="false">30 天</button>
-            </div>
-            <div class="lx-segs" id="usage-metric" role="group" aria-label="指标">
-              <button type="button" data-metric="consumed" aria-pressed="true">智点</button>
-              <button type="button" data-metric="requests" aria-pressed="false">请求</button>
-              <button type="button" data-metric="tokens" aria-pressed="false">Token</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="lx-kpis lx-kpis-5" id="usage-kpis" aria-live="polite">
-          <div class="lx-kpi lx-skeleton"><span></span><strong></strong><small></small></div>
-          <div class="lx-kpi lx-skeleton"><span></span><strong></strong><small></small></div>
-          <div class="lx-kpi lx-skeleton"><span></span><strong></strong><small></small></div>
-          <div class="lx-kpi lx-skeleton"><span></span><strong></strong><small></small></div>
-          <div class="lx-kpi lx-skeleton"><span></span><strong></strong><small></small></div>
-        </div>
-
-        <section class="lx-card lx-chart-card">
-          <div class="lx-card-head">
+        <div class="lx-usage-v2">
+          <div class="ux-head">
             <div>
-              <h2 id="usage-chart-title">每日消耗</h2>
-              <p id="usage-chart-sub">近 7 天</p>
+              <span class="ux-kicker">用量</span>
+              <h2>智点与 Token 的用量脉络</h2>
+            </div>
+            <span class="ux-head-pill" id="ux-range-pill">近 7 天</span>
+          </div>
+
+          <div class="ux-toolbar">
+            <div class="lx-chips" id="usage-account-chips" role="group" aria-label="账号筛选"></div>
+            <div class="ux-toolbar-right">
+              <div class="lx-segs ux-seg" id="usage-range" role="group" aria-label="时间范围">
+                <button type="button" data-range="7" aria-pressed="true">7 天</button>
+                <button type="button" data-range="30" aria-pressed="false">30 天</button>
+              </div>
             </div>
           </div>
-          <div class="lx-chart" id="usage-chart"></div>
-        </section>
 
-        <div class="lx-tables">
-          <section class="lx-card">
-            <div class="lx-card-head">
-              <div><h2>模型分布</h2><p>全部账号 · 近 30 天 · Token 统计（智点无法按模型分摊）</p></div>
-            </div>
-            <div class="lx-table-wrap" id="model-table"></div>
-          </section>
-          <section class="lx-card">
-            <div class="lx-card-head">
-              <div><h2>账号对比</h2><p>近 30 天 · 智点</p></div>
-            </div>
-            <div class="lx-table-wrap" id="account-table"></div>
-          </section>
+          <div class="ux-grid">
+            <article class="ux-card ux-hero">
+              <div class="ux-card-head">
+                <div>
+                  <span class="ux-eyebrow" id="ux-hero-eyebrow">区间消耗 · 近 7 天</span>
+                  <div class="ux-hero-number"><span id="ux-credits">—</span><small>智点</small></div>
+                  <p class="ux-delta" id="ux-delta"></p>
+                </div>
+                <div class="lx-segs ux-seg ux-metric" id="usage-metric" role="group" aria-label="指标">
+                  <button type="button" data-metric="consumed" aria-pressed="true">智点</button>
+                  <button type="button" data-metric="requests" aria-pressed="false">请求</button>
+                  <button type="button" data-metric="tokens" aria-pressed="false">Token</button>
+                </div>
+              </div>
+              <div class="ux-chart" id="ux-hero-chart"></div>
+              <div class="ux-hero-foot">
+                <span id="ux-baseline">统计起点 —</span>
+                <span class="ux-glass-pill" id="ux-cache">缓存命中 —</span>
+              </div>
+            </article>
+
+            <article class="ux-card ux-balance" id="ux-balance"></article>
+            <article class="ux-card ux-request" id="ux-request"></article>
+            <article class="ux-card ux-models" id="ux-models"></article>
+            <article class="ux-card ux-accounts" id="ux-accounts"></article>
+            <article class="ux-card ux-recent" id="ux-recent"></article>
+          </div>
         </div>
-
-        <section class="lx-card">
-          <div class="lx-card-head">
-            <div><h2>最近请求</h2><p id="recent-count">最近 20 条</p></div>
-          </div>
-          <div class="lx-table-wrap" id="recent-table"></div>
-        </section>
       </section>
 
       <section id="panel-accounts" role="tabpanel" aria-labelledby="tab-accounts" hidden>
