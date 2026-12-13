@@ -182,6 +182,25 @@ test("buildSnapshot merges accounts, days and models without raw ids", () => {
   assert.equal(snapshot.accounts[0].key, accountKey("wps-123456789"))
 })
 
+test("buildSnapshot prefers provider account names", () => {
+  const stats = emptyStats()
+  const snapshot = buildSnapshot({
+    stats,
+    quotas: {
+      "wps-lingxi/wps-123456789": {
+        at: "2026-12-13T13:00:00+08:00",
+        quota: {
+          user: "upstream",
+          windows: [{ name: "智点", amount: 1, limit: 100, display: "99 / 100 智点" }],
+        },
+      },
+    },
+    accountNames: { "wps-123456789": "小米账号" },
+    now: new Date("2026-12-13T13:00:00+08:00"),
+  })
+  assert.equal(snapshot.accounts[0].name, "小米账号")
+})
+
 test("writeSnapshot writes an executable data.js with a build hash", () => {
   const dir = tempDir()
   try {

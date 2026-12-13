@@ -608,7 +608,9 @@ function modelCatalogEntry(models, id) {
   }
 }
 
-function accountName(accountId, quota) {
+function accountName(accountId, quota, accountNames = {}) {
+  const custom = String(accountNames?.[accountId] || "").trim()
+  if (custom) return custom
   const name = String(quota?.name || "").trim()
   if (name && !/^WPS_\d+$/i.test(name)) return name
   return `灵犀账号 ···${accountTail(accountId)}`
@@ -630,7 +632,7 @@ function balanceHistoryFor(quotaHistory, accountId, quota, today) {
 
 export function buildSnapshot({
   stats, quotas = {}, checkins = {}, providerAccounts = [], models = {},
-  quotaHistory = {}, version = "dev", now = new Date(), service = null, refresh = null,
+  quotaHistory = {}, accountNames = {}, version = "dev", now = new Date(), service = null, refresh = null,
 }) {
   const today = billingDay(now)
   const daysWindow = dayList(today, 30)
@@ -675,7 +677,7 @@ export function buildSnapshot({
       expiring: (preferSaved ? saved.expiring : summary.expiring) || [],
     }
     const key = accountKey(accountId)
-    const name = accountName(accountId, quota)
+    const name = accountName(accountId, quota, accountNames)
     const lifetime = Math.max(
       lifetimeConsumed(stats, accountId),
       Number(quota.consumed) || 0,
@@ -911,11 +913,18 @@ export function buildSnapshotFromFiles({ magpieDir, version = "dev", models = {}
   const history = readJson(join(magpieDir, "quota-history.json"), {}) || {}
   const provider = Array.isArray(providerFile) ? providerFile.find(item => item?.id === "wps-lingxi") : null
   const providerAccounts = provider?.accounts || []
+  const providersFile = readJson(join(magpieDir, "providers.json"), {}) || {}
+  const providerEntry = Array.isArray(providersFile.providers)
+    ? providersFile.providers.find(item => item?.id === "wps-lingxi")
+    : null
+  const accountNames = providerEntry?.accountNames && typeof providerEntry.accountNames === "object"
+    ? providerEntry.accountNames
+    : {}
   ingestQuotas(stats, quotas, history, now)
   ingestCheckins(stats, checkins, providerAccounts, quotas)
   ingestUsage(stats, join(magpieDir, "usage.jsonl"))
   pruneStats(stats, now)
-  return buildSnapshot({ stats, quotas, checkins, providerAccounts, models, quotaHistory: history, version, now })
+  return buildSnapshot({ stats, quotas, checkins, providerAccounts, models, quotaHistory: history, accountNames, version, now })
 }
 
 export function pageBuild(dir, skip = "data.js") {
@@ -971,6 +980,7 @@ class StatsCollector {
     this.checkins = {}
     this.providerAccounts = []
     this.history = {}
+    this.accountNames = {}
     this.service = null
     this.refreshReceipt = null
     this.queue = []
@@ -1033,6 +1043,7 @@ class StatsCollector {
   }
 
   refreshHost() {
+    this.readAccountNames()
     this.quotas = readJson(join(this.magpieDir, "quotas.json"), {}) || {}
     this.checkins = readJson(join(this.magpieDir, "plugin-checkin.json"), {}) || {}
     this.history = readJson(join(this.magpieDir, "quota-history.json"), {}) || {}
@@ -1047,6 +1058,16 @@ class StatsCollector {
     } catch (error) {
       this.warnOnce("read host files", error)
     }
+  }
+
+  readAccountNames() {
+    const file = readJson(join(this.magpieDir, "providers.json"), {}) || {}
+    const provider = Array.isArray(file.providers)
+      ? file.providers.find(item => item?.id === "wps-lingxi")
+      : null
+    const names = provider?.accountNames
+    this.accountNames = names && typeof names === "object" && !Array.isArray(names) ? names : {}
+    return this.accountNames
   }
 
   recordUsage(accountId, sample = {}, fromQueue = false) {
@@ -1186,6 +1207,7 @@ class StatsCollector {
   }
 
   snapshot(options = {}) {
+    this.readAccountNames()
     const snapshot = buildSnapshot({
       stats: this.stats,
       quotas: this.quotas,
@@ -1193,6 +1215,7 @@ class StatsCollector {
       providerAccounts: this.providerAccounts,
       models: this.models,
       quotaHistory: this.history,
+      accountNames: this.accountNames,
       version: this.version,
       now: new Date(),
       refresh: this.refreshReceipt,

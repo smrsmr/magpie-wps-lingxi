@@ -83,6 +83,8 @@ Claude Code、Codex、Cursor 等任何支持 OpenAI 格式的客户端。
 | 连签 / 签到奖励 | `plugin-checkin.json` | 最近一次签到 |
 | 智点消耗 | `credits/balance` 批次 `consumed` | 批次级 lifetime 已用；按天做快照差分，从本版本安装后开始累积 |
 
+账号显示名优先使用供应商页的重命名（`providers.json` 的 `accountNames`），其次上游昵称，最后账号尾号；改名后最多一个轮询周期生效。
+
 ### 主动刷新
 
 打开面板时，如果快照超过 90 秒且最近 20 秒没有灵犀请求，会按需刷新余额；正在对话时暂缓，避免打断。
