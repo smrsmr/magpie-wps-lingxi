@@ -63,6 +63,46 @@ Claude Code、Codex、Cursor 等任何支持 OpenAI 格式的客户端。
   或直接粘贴 `wps_sid` / 整段 Cookie 兜底。
   凭据只保留 `wps_sid` 与 `uid`，按 `uid` 区分账号，第二个账号不会覆盖第一个。
 
+- 📈 **用量面板（`magpie.page`）**  
+  从 WPS 灵犀插件行打开「灵犀用量」：看板（今日消耗/获得/余额、近 7/30 天趋势、分账号额度）、
+  用量（请求、Token、缓存命中、模型分布、最近请求）、账号（额度批次、临时积分到期、连签）。
+  智点消耗按上游批次 `consumed` 的单调增量统计，从本版本安装后开始累积；请求数/Token 可回填最近 30 天。
+  页面优先通过 `127.0.0.1:3441` 的回环服务实时取数，失败时退回 `page/data.js` 快照。
+
+---
+
+## 📈 用量面板
+
+安装后从 **WPS 灵犀** 插件行打开「灵犀用量」。面板不改变模型路由或登录方式，只读取 Magpie 已有的本地记录：
+
+| 数据 | 来源 | 说明 |
+|---|---|---|
+| 请求数 / Token / 耗时 | `usage.jsonl` | 按 `provider=wps-lingxi` 过滤，保留 45 天，页面提供 7/30 天 |
+| 余额 / 额度 / 临时积分 | `quotas.json` | Magpie 约每 3 分钟刷新一次 |
+| 余额走势 | `quota-history.json` | 只作账号卡的 sparkline |
+| 连签 / 签到奖励 | `plugin-checkin.json` | 最近一次签到 |
+| 智点消耗 | `credits/balance` 批次 `consumed` | 批次级 lifetime 已用；按天做快照差分，从本版本安装后开始累积 |
+
+### 主动刷新
+
+打开面板时，如果快照超过 90 秒且最近 20 秒没有灵犀请求，会按需刷新余额；正在对话时暂缓，避免打断。
+刷新只读 `plugin-auth.json` 中 `wps-lingxi*` 的 `cookie` / `accountId`，只调用
+`GET /api/public/v1/credits/balance`；Cookie 不进入页面、`page/data.js`、日志或错误信息。
+
+页面优先使用 `magpie.page.service` 声明的回环服务（默认 `127.0.0.1:3441`，带随机 token）；
+若宿主阻止页面访问回环地址，会自动退回 `page/data.js` 快照 + `panelRefresh` 选项请求。
+
+### 开关
+
+- `MAGPIE_LINGXI_NO_PANEL=1`：完全关闭统计与回环服务。
+- `MAGPIE_LINGXI_NO_ACTIVE_REFRESH=1`：只复用 Magpie 的额度缓存，不主动请求上游。
+- 插件选项 `panelPort`：改回环端口（默认 3441，占用时自动尝试 3442–3450）。
+
+> 消耗、获得与余额均以智点显示；Token 只用于用量分析，不折算成智点。
+> 上游只给账号/批次的智点已用，没有按模型的智点账单，因此模型表只统计 Token。
+> 灵犀上游没有按天账单接口，因此历史日期的「消耗」会显示为未记录；请求数/Token 和「获得」可以回填。
+> 面板只显示智点，不做人民币折算。
+
 ---
 
 ## 🔌 agent-runtime 主通路

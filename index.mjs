@@ -5,10 +5,12 @@
 import { createServer } from "node:http"
 import { createDecipheriv, createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { join, dirname } from "node:path"
+import { fileURLToPath } from "node:url"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { exec, execFileSync, spawn } from "node:child_process"
 import WebSocket from "ws"
+import { startStats, resolveMagpieDir } from "./stats.mjs"
 
 const PROVIDER = "wps-lingxi"
 // 主通路对齐桌面端（灵犀 1.3.31 安装包）：
@@ -312,6 +314,68 @@ function basicHeaders(cookie, base = BASE) {
 function resolveBase(auth) {
   const host = typeof auth?.metadata?.host === "string" ? auth.metadata.host.trim() : ""
   return host || BASE
+}
+
+// 面板主动刷新：只读 plugin-auth.json 里 wps-lingxi* 的会话，只用于余额查询。
+// 凭据不打印、不落盘、不进入错误信息。
+function readCredential(entry) {
+  return String(entry?.cookie || "")
+}
+
+function readLingxiAuthEntries(magpieDir) {
+  const file = join(magpieDir, "plugin-auth.json")
+  const store = JSON.parse(readFileSync(file, "utf8"))
+  const seen = new Set()
+  const entries = []
+  for (const [key, entry] of Object.entries(store || {})) {
+    if (key !== PROVIDER && !key.startsWith(`${PROVIDER}#`)) continue
+    const accountId = entry?.accountId || entry?.metadata?.accountId
+    const credential = readCredential(entry)
+    if (!accountId || !credential || seen.has(accountId)) continue
+    const host = typeof entry?.metadata?.host === "string" ? entry.metadata.host.trim() : ""
+    seen.add(accountId)
+    entries.push({
+      accountId,
+      credential,
+      base: /^https?:\/\//i.test(host) ? host : BASE,
+    })
+  }
+  return entries
+}
+
+async function refreshAllBalances(input) {
+  const dir = resolveMagpieDir(input)
+  let entries = []
+  try {
+    entries = readLingxiAuthEntries(dir)
+  } catch {
+    return [{ error: "没有可读的登录凭据" }]
+  }
+  const results = []
+  await Promise.all(entries.map(async entry => {
+    try {
+      const response = await fetch(`${entry.base}/api/public/v1/credits/balance`, {
+        headers: basicHeaders(entry.credential, entry.base),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) {
+        results.push({ accountId: entry.accountId, error: response.status === 401 || response.status === 403 ? "登录已失效" : `HTTP ${response.status}` })
+        return
+      }
+      const payload = await response.json().catch(() => ({}))
+      if (!payload?.data) {
+        results.push({ accountId: entry.accountId, error: "上游没有返回额度" })
+        return
+      }
+      results.push({ accountId: entry.accountId, at: new Date().toISOString(), data: payload.data })
+    } catch (error) {
+      results.push({
+        accountId: entry.accountId,
+        error: error?.name === "TimeoutError" || error?.name === "AbortError" ? "超时" : "请求失败",
+      })
+    }
+  }))
+  return results
 }
 
 // 手填 Cookie 登录的校验：profile 接口能读出账号信息才算这把 Cookie 真的可用。
@@ -2679,6 +2743,32 @@ async function importLocalAccount(explicitDir) {
 
 export async function WPSLingxiAuthPlugin(input = {}, options = {}) {
   const { client } = input
+  const here = dirname(fileURLToPath(import.meta.url))
+  let pluginVersion = "dev"
+  try {
+    pluginVersion = JSON.parse(readFileSync(join(here, "package.json"), "utf8")).version || "dev"
+  } catch {}
+  const stats = (() => {
+    try {
+      return startStats({
+        input,
+        options,
+        pageDir: join(here, "page"),
+        version: pluginVersion,
+        models: configModels(),
+        refreshBalances: () => refreshAllBalances(input),
+      })
+    } catch (error) {
+      console.warn("[wps-lingxi stats] start:", error?.message || error)
+      return {
+        recordUsage() {},
+        recordGain() {},
+        setModels() {},
+        refresh: async () => ({ ok: false, errors: [{ error: "统计不可用" }], snapshot: null }),
+        snapshot: () => null,
+      }
+    }
+  })()
 
   return {
     config: async (config) => {
@@ -2719,6 +2809,7 @@ export async function WPSLingxiAuthPlugin(input = {}, options = {}) {
         if (cookie) {
           const live = await fetchModelPlans(cookie, resolveBase(auth))
           if (live.length) {
+            stats.setModels(Object.fromEntries(live.map(m => [m.id, { name: m.name, rate: rateOf(m.multiplier) }])))
             return Object.fromEntries(live.map((m) => [m.id, modelOf(provider, m)]))
           }
         }
@@ -2781,6 +2872,14 @@ export async function WPSLingxiAuthPlugin(input = {}, options = {}) {
           if (auto.message) {
             outcome.message = outcome.message ? `${outcome.message}；${auto.message}` : auto.message
           }
+          try {
+            if (outcome?.outcome !== "failed") {
+              stats.recordGain(auth.accountId || auth.metadata?.accountId, {
+                ...outcome,
+                at: new Date().toISOString(),
+              })
+            }
+          } catch {}
           return outcome
         } catch (error) {
           if (error?.status === 401) {
@@ -2854,6 +2953,13 @@ export async function WPSLingxiAuthPlugin(input = {}, options = {}) {
 
           const nowMs = Date.now()
           const bonusItems = data.bonus_credits || data.bonus_summary?.items || []
+          const purchased = data.purchased_summary || {}
+          const purchasedItems = Array.isArray(data.purchased_credits) ? data.purchased_credits : []
+          const allBatches = [...bonusItems, ...purchasedItems]
+          const statsConsumed = totalConsumed == null && purchased.total_consumed == null
+            ? null
+            : (Number(totalConsumed) || 0) + (Number(purchased.total_consumed) || 0)
+          const statsTotal = totalValue + (Number(purchased.total_value) || 0)
           // 路由只报告实际在最早到期时失效的批次金额，不把后续批次混进来。
           const allExpiring = summarizeExpiring(bonusItems, nowMs, 0)
           const earliestBatch = allExpiring.batches[0]
@@ -2893,7 +2999,7 @@ export async function WPSLingxiAuthPlugin(input = {}, options = {}) {
               : {}),
           })
 
-          return {
+          const result = {
             plan: "WPS 灵犀",
             user: profile?.name || auth.accountId || "WPS 账户",
             balance: `${totalBalance.toLocaleString()} 智点`,
@@ -2901,6 +3007,18 @@ export async function WPSLingxiAuthPlugin(input = {}, options = {}) {
             until: toIso(earliestExpire),
             signIn: "kept",
           }
+          try {
+            stats.recordUsage(auth.accountId || auth.metadata?.accountId, {
+              at: new Date().toISOString(),
+              name: profile?.name || "",
+              balance: totalBalance,
+              total: statsTotal,
+              consumed: statsConsumed,
+              batches: allBatches,
+              windows,
+            })
+          } catch {}
+          return result
         } catch (e) {
           return { error: e.message, signIn: "kept" }
         }

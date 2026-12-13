@@ -11,5 +11,8 @@ jobs:
         with:
           node-version: '22'
       - run: node --check index.mjs
-      - run: node --test review.test.mjs
+      - run: node --check stats.mjs
+      - run: node --check panel-server.mjs
+      - run: node --check page/app.js
+      - run: node --test tests/*.test.mjs
 

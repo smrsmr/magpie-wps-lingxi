@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.11 — 2026-12-13
+
+- 新增「灵犀用量」插件页面（`magpie.page`）：看板、用量、账号三个标签，支持 7/30 天与分账号筛选。
+- 智点消耗按上游 `credits/balance` 批次 `consumed` 的单调增量统计；请求数、Token、缓存命中、模型分布和最近请求从 Magpie 本地 `usage.jsonl` 回填最近 30 天。
+- 打开面板时按需主动刷新余额：只读 `plugin-auth.json` 的 `wps-lingxi*`，只请求 `/api/public/v1/credits/balance`；正在请求时暂缓，失败只影响单个账号。
+- 新增 `127.0.0.1:3441` 回环面板服务（随机 token、CORS、刷新单飞与限流）；宿主阻止回环访问时自动退回 `page/data.js` 快照 + `panelRefresh` 选项。
+- 面板所有消耗、获得与余额统一以「智点」显示；Token 只用于用量分析，不折算成智点。
+- 新增 `stats.mjs`、`panel-server.mjs`、`page/` 与回归测试；CI 改为运行这些测试。
+
 ## 0.3.10 — 2026-12-13
 
 - 修复带工具的请求整条返回 502「灵犀上游返回 AIError：AI服务异常」：上游对函数 schema 的校验比 OpenAI 更窄。
